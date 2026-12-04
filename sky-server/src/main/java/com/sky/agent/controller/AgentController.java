@@ -24,12 +24,11 @@ public class AgentController {
 
     @Autowired
     private MealPlanAgentService mealPlanAgentService;
-
     @Autowired
     private AgentTaskService agentTaskService;
 
     /**
-     * 智能套餐定制（同步，兼容旧接口）
+     * 智能套餐定制（同步，兼容旧接口） 优化前：同步，卡 10 秒
      */
     @PostMapping("/meal-plan")
     @ApiOperation("智能套餐定制（同步）")
@@ -55,18 +54,18 @@ public class AgentController {
     @PostMapping("/meal-plan/async")
     @ApiOperation("智能套餐定制（异步提交）")
     public Result<Map<String, Object>> planMealAsync(@RequestBody Map<String, String> request) {
-        String userInput = request.get("input");
+        String userInput = request.get("input");//前端传的 JSON 里，这个字段就叫 input
         if (userInput == null || userInput.isBlank()) {
             return Result.error("请输入用餐需求描述");
         }
 
         log.info("Agent 套餐定制请求(异步): {}", userInput);
-        AgentTask task = agentTaskService.submit(userInput);
+        AgentTask task = agentTaskService.submit(userInput); // 造工单
 
         return Result.success(Map.of(
-                "taskId", task.getTaskId(),
-                "status", task.getStatus().name(),
-                "message", "任务已提交，请轮询查询结果"
+                "taskId", task.getTaskId(),         // 取餐号
+                "status", task.getStatus().name(),      // 一般是 PENDING，偶尔 RUNNING
+                "message", "任务已提交，请轮询查询结果"      // 提示文字
         ));
     }
 

@@ -26,7 +26,7 @@ public class MealPlanAgentService {
         log.info("收到套餐定制请求: {}", userInput);
         long start = System.currentTimeMillis();
 
-        MealPlanState result = mealPlanGraph.execute(userInput);
+        MealPlanState result = mealPlanGraph.execute(userInput); // ← 卡在这里约 10 秒
 
         long elapsed = System.currentTimeMillis() - start;
         log.info("套餐定制完成，耗时 {}ms，循环 {} 次，checkpoints: {}",

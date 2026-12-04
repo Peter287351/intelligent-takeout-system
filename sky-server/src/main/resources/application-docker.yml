@@ -1,0 +1,33 @@
+# ============================================
+# Docker 环境配置（激活方式：SPRING_PROFILES_ACTIVE=docker）
+# 所有敏感值从环境变量读取，不依赖 application-secrets.yml
+# ============================================
+
+sky:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    host: ${MYSQL_HOST:mysql}
+    port: ${MYSQL_PORT:3306}
+    database: ${MYSQL_DATABASE:sky_take_out}
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD}
+  redis:
+    host: ${REDIS_HOST:redis}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD}
+    database: ${REDIS_DATABASE:0}
+  secret:
+    admin-key: ${JWT_ADMIN_KEY}
+    user-key: ${JWT_USER_KEY}
+    wechat-appid: ${WECHAT_APPID}
+    wechat-secret: ${WECHAT_SECRET}
+  alioss:
+    endpoint: ${ALIOSS_ENDPOINT}
+    access-key-id: ${ALIOSS_ACCESS_KEY_ID}
+    access-key-secret: ${ALIOSS_ACCESS_KEY_SECRET}
+    bucket-name: ${ALIOSS_BUCKET_NAME}
+  mimo:
+    api:
+      base-url: ${MIMO_API_BASE_URL:https://api.deepseek.com/anthropic/v1}
+      model-name: ${MIMO_MODEL_NAME:deepseek-flash}
+      api-key: ${MIMO_API_KEY}

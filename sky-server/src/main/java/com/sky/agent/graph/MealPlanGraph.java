@@ -44,19 +44,17 @@ public class MealPlanGraph {
 
     @Autowired
     private DishMapper dishMapper;
-
     @Autowired
     private SetmealMapper setmealMapper;
-
     @Autowired
     private DishFlavorMapper dishFlavorMapper;
-
     @Autowired
     private CategoryMapper categoryMapper;
 
     private StateGraph<MealPlanState> graph;
 
     @PostConstruct
+    //把这个 Bean 造好之后，立刻调一下这个方法
     public void init() {
         graph = StateGraph.<MealPlanState>create()
                 .addNode("parseRequirements", this::parseRequirements)
@@ -67,7 +65,7 @@ public class MealPlanGraph {
                 // 固定边
                 .addEdge("parseRequirements", "searchDishes")
                 .addEdge("searchDishes", "evaluateAndGenerate")
-                .addEdge("relaxConstraints", "searchDishes")
+                .addEdge("relaxConstraints", "searchDishes")//松弛约束就返回第二个节点
 
                 // 条件边：评估后决定是生成方案还是松弛约束
                 .addConditionalEdge("evaluateAndGenerate",
@@ -82,18 +80,19 @@ public class MealPlanGraph {
     }
 
     /**
-     * 执行套餐定制流程
+     * 执行套餐定制流程：Graph 造第二本记事本（工单）
      */
     public MealPlanState execute(String userInput) {
         MealPlanState initialState = MealPlanState.builder()
                 .userInput(userInput)
-                .iteration(0)
-                .maxIterations(3)
+                .iteration(0) // 第 0 轮
+                .maxIterations(3) // 最多 3 轮
                 .build();
-        return graph.invoke(initialState);
+        return graph.invoke(initialState); // 交给引擎跑
     }
 
-    // ==================== 节点 1: 解析需求 ====================
+    // ==================== 节点 1: 解析需求，提取结构化信息 ====================
+    //把那句话发给 AI，让它提取结构化信息，解析出 dinerCount/budget/restrictions
 
     private MealPlanState parseRequirements(MealPlanState state) {
         log.info("[parseRequirements] 解析用户输入: {}", state.getUserInput());
@@ -113,21 +112,23 @@ public class MealPlanGraph {
         String json = callLlm(
                 "你是一个专业的点餐需求分析助手。",
                 prompt,
-                true  // 禁用 thinking，结构化提取不需要深度推理
+                true  // 禁用 thinking，结构化提取不需要深度推理,true = 关掉思考，提速
         );
 
         try {
+            //按同样的字段名取值，写进 state
             JSONObject obj = JSON.parseObject(json);
-            state.setDinerCount(obj.getInteger("dinerCount"));
-            state.setBudget(obj.getBigDecimal("budget"));
-            state.setRestrictions(parseStringList(obj, "restrictions"));
-            state.setRequirements(parseStringList(obj, "requirements"));
+            state.setDinerCount(obj.getInteger("dinerCount"));  //用餐人数
+            state.setBudget(obj.getBigDecimal("budget"));       //预算上限
+            state.setRestrictions(parseStringList(obj, "restrictions"));//忌口
+            state.setRequirements(parseStringList(obj, "requirements"));//菜品要求
 
             log.info("[parseRequirements] 解析结果: dinerCount={}, budget={}, restrictions={}, requirements={}",
                     state.getDinerCount(), state.getBudget(),
                     state.getRestrictions(), state.getRequirements());
         } catch (Exception e) {
             log.warn("[parseRequirements] JSON解析失败，使用默认值。原始响应: {}", json, e);
+            //AI 没按格式返回就给 1 人、0 预算、空列表。不能让一个解析失败把整个任务搞崩。
             if (state.getDinerCount() == null) state.setDinerCount(1);
             if (state.getBudget() == null) state.setBudget(BigDecimal.ZERO);
             if (state.getRestrictions() == null) state.setRestrictions(new ArrayList<>());
@@ -137,7 +138,7 @@ public class MealPlanGraph {
         return state;
     }
 
-    // ==================== 节点 2: 搜索候选菜品 ====================
+    // ==================== 节点 2: 搜索候选菜品:查数据库（不调 AI）;拿着人数和预算去数据库翻菜单，按人均预算筛出候选菜====================
 
     private MealPlanState searchDishes(MealPlanState state) {
         log.info("[searchDishes] 开始搜索候选菜品，迭代次数: {}", state.getIteration());
@@ -154,16 +155,19 @@ public class MealPlanGraph {
         // 查询菜品分类下的所有在售菜品
         List<Category> dishCategories = categoryMapper.list(1);
         for (Category cat : dishCategories) {
-            Dish query = Dish.builder().categoryId(cat.getId()).status(1).build();
+            Dish query = Dish.builder()
+                    .categoryId(cat.getId())
+                    .status(1)
+                    .build();
             List<Dish> dishes = dishMapper.list(query);
             for (Dish dish : dishes) {
                 if (effectiveBudget != null && effectiveBudget.compareTo(BigDecimal.ZERO) > 0) {
                     int diners = Math.max(state.getDinerCount() != null ? state.getDinerCount() : 1, 1);
+                    //算人均预算，单品不超过人均的 60%
                     BigDecimal perPersonBudget = effectiveBudget.divide(BigDecimal.valueOf(diners), 2,
                             java.math.RoundingMode.HALF_UP);
-                    // 单道菜不超过人均预算的 60%
                     if (dish.getPrice().compareTo(perPersonBudget.multiply(new BigDecimal("0.6"))) > 0) {
-                        continue;
+                        continue; // 太贵，跳过
                     }
                 }
 
@@ -194,6 +198,7 @@ public class MealPlanGraph {
                     int diners = Math.max(state.getDinerCount() != null ? state.getDinerCount() : 1, 1);
                     BigDecimal perPersonBudget = effectiveBudget.divide(BigDecimal.valueOf(diners), 2,
                             java.math.RoundingMode.HALF_UP);
+                    //套餐宽松些，不超过人均的 1.5 倍
                     if (sm.getPrice().compareTo(perPersonBudget.multiply(new BigDecimal("1.5"))) > 0) {
                         continue;
                     }
@@ -210,27 +215,27 @@ public class MealPlanGraph {
                         .build());
             }
         }
-
+        //把筛出来的菜写进 state
         state.setCandidates(candidates);
         state.setIteration(state.getIteration() + 1);
         log.info("[searchDishes] 找到 {} 个候选菜品/套餐", candidates.size());
         return state;
     }
 
-    // ==================== 节点 3: 评估 + 生成方案（合并，单次 LLM 调用）====================
-
+    // ==================== 节点 3: 评估 + 生成方案（合并，单次 LLM 调用）；调 AI，打分 + 出方案 或 给松弛建议====================
+    //把候选菜做成摘要交给 AI，让它既打分又出方案，一次调用干两件事
     private MealPlanState evaluateAndGenerate(MealPlanState state) {
         log.info("[evaluateAndGenerate] 评估候选菜品并生成方案/松弛约束");
-
+        //一道候选都没有，直接兜底，不调 AI
         if (state.getCandidates().isEmpty()) {
             state.setSatisfactionScore(0);
             state.setIssues(List.of("没有找到符合条件的菜品"));
             state.setFinalPlan("抱歉，未能找到符合条件的菜品组合。建议放宽预算或饮食限制后重试。");
             return state;
         }
-
+        //候选摘要，最多 20 条（防 token 超限）
         String candidatesSummary = buildCandidatesSummary(state.getCandidates());
-
+        //判断是否最后一轮
         int iter = state.getIteration() != null ? state.getIteration() : 0;
         int maxIter = state.getMaxIterations() != null ? state.getMaxIterations() : 3;
         boolean isLastAttempt = iter >= maxIter - 1;
@@ -268,23 +273,24 @@ public class MealPlanGraph {
                         isLastAttempt ? "最后一轮尝试" : "如果满足度 >= 80",
                         isLastAttempt ? "" : "如果满足度 < 80 且还有重试机会"
                 );
-
+        //调用ai
         String json = callLlm(
                 "你是一个专业的智能点餐助手，擅长评估菜品搭配并推荐套餐。回答使用中文。",
                 prompt
         );
-
+        //解析结果
         try {
+            //解析 AI 返回
             JSONObject obj = JSON.parseObject(json);
             state.setSatisfactionScore(obj.getInteger("satisfactionScore"));
             state.setIssues(parseStringList(obj, "issues"));
-
+            //有方案才写
             String plan = obj.getString("plan");
             if (plan != null && !plan.isEmpty() && !"null".equals(plan)) {
                 state.setFinalPlan(plan);
                 log.info("[evaluateAndGenerate] 方案已生成，长度: {} 字符", plan.length());
             }
-
+            //AI 给的松弛建议
             List<String> relaxed = parseStringList(obj, "relaxedRequirements");
             if (relaxed != null && !relaxed.isEmpty()) {
                 state.setRelaxedRequirements(relaxed);
@@ -305,8 +311,8 @@ public class MealPlanGraph {
         return state;
     }
 
-    // ==================== 节点 4: 松弛约束（纯状态操作，不调用 LLM）====================
-
+    // ==================== 节点 4: 松弛约束（纯状态操作，不调用 LLM）改 requirements，不调 AI，回到 searchDishes====================
+    //AI 建议"去掉汤类要求"，那就听它的；没建议就删掉最后一条要求。纯改 state；有松弛建议就用它替换要求
     private MealPlanState relaxConstraints(MealPlanState state) {
         log.info("[relaxConstraints] 应用松弛约束，当前满足度: {}, 迭代: {}",
                 state.getSatisfactionScore(), state.getIteration());
@@ -326,7 +332,7 @@ public class MealPlanGraph {
         return state;
     }
 
-    // ==================== 条件路由 ====================
+    // ==================== 条件路由 :有方案→结束；没方案且没到3轮→松弛重试====================
 
     private String routeAfterEvaluate(MealPlanState state) {
         String plan = state.getFinalPlan();

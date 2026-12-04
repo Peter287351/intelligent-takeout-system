@@ -1,0 +1,19 @@
+# Docker 构建时忽略的文件
+target/
+*.log
+.git/
+.gitignore
+.idea/
+*.iml
+.vscode/
+node_modules/
+front/
+mp-weixin/
+proceeding/
+附件/
+*.md
+.env
+.env.example
+docker-compose.yml
+Dockerfile
+nginx-docker.conf
